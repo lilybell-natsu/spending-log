@@ -5,7 +5,7 @@
 <!-- Safari対策: user-scalable=no + font-size>=16pxで入力時の自動拡大を防止 -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Spending-Log</title>
-<meta name="app-version" content="0.11.0">
+<meta name="app-version" content="0.11.1">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icons/favicon-32.png" sizes="32x32">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -486,7 +486,7 @@
     <div class="action-row">
       <button class="btn-record" id="importBtn" style="background:var(--border); color:var(--text);">インポート(バックアップから復元)</button>
     </div>
-    <p class="crop-hint" style="margin-top:16px;">取込: Googleドライブの「Spending-Log/光熱費」の光熱費ファイル(spending-log-utilities-*.json)や、「Spending-Log/レシート取込」のレシートファイル(spending-log-receipts-*.json)を選ぶと、記録を追加/更新します(複数まとめて選べます)。手入力の記録は消えません。カレンダー画面の「レシート・光熱費を取り込む」と同じ機能です。</p>
+    <p class="crop-hint" style="margin-top:16px;">取込: Googleドライブの「Spending-Log/光熱費」の光熱費ファイル(spending-log-utilities-*.json)や、自分の名前のフォルダにある「レシート取込」のレシートファイル(spending-log-receipts-*.json)を選ぶと、記録を追加/更新します(複数まとめて選べます)。手入力の記録は消えません。カレンダー画面の「レシート・光熱費を取り込む」と同じ機能です。</p>
     <div class="action-row">
       <button class="btn-record" id="utilImportBtn" style="background:var(--c-green); color:#fff;">取込ファイルを選択(光熱費・レシート)</button>
     </div>
@@ -1230,7 +1230,7 @@ function planImport(items){
       plan.add.push(it);
       // 二重計上の恐れがある手入力の記録を探して警告する
       const manual = records.filter(r => !isImportedRecord(r));
-      if(it.kind === '光熱費'){
+      if(it.category === '光熱費'){
         const ym = it.date.slice(0, 7);
         if(manual.some(r => r.category === '光熱費' && r.subCategory === it.subCategory && String(r.date).slice(0, 7) === ym))
           plan.dupWarn.push(`${ym} ${it.subCategory}`);
@@ -1277,6 +1277,9 @@ async function importDataFiles(fileList, showMsg){
     const items = data.items.map(it => normalizeImportItem(it, typeDef));
     const bad = items.filter(it => !it).length;
     if(bad){ showMsg(`「${f.name}」に不正なデータが${bad}件含まれているため取り込みを中止しました。`, true); return; }
+    // 誰のレシートか(利用者ごとにファイルを分けているため、確認ダイアログに表示する)
+    const user = typeof data.user === 'string' ? data.user.trim().slice(0, 20) : '';
+    if(user) items.forEach(it => { it.kind = `${it.kind}(${user})`; });
     parsed.push({ generatedAt: String(data.generatedAt || ''), items });
   }
   // 同じidが複数ファイルにある場合は、作成日時が新しいファイルの内容を使う
