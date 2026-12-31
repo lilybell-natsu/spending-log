@@ -33,3 +33,13 @@
   手順は `spec/utilities-fetch-runbook.md`、実行記録は `private/utilities-fetch-runs.md`
 - 引継ぎ資料・手順書・`private/`・取込JSONは契約番号や実際の請求額を含むため
   `.gitignore` で除外している。公開リポジトリ(`log/` を含む)に実データを書かないこと
+
+## レシートの読み取り(2026-12-31〜、依頼時のみ)
+
+支出の記録は「レシートを撮ってドライブに保存 → Claudeが読み取って取込ファイルを作成 →
+スマホのsp-logで取り込む」が基本(手入力は補完用)。利用者から「レシートを読み込んで」
+などと依頼されたら、`spec/receipt-read-runbook.md`(非公開)の手順で行う。
+取込ファイルの形式・記録ルールは `spec/receipt-import.md`。
+
+- 処理済みの写真は `private/receipts-processed.json`(非公開)で管理する
+- 読み取った金額・店名は公開リポジトリ(`log/` を含む)に書かない。定期実行はしない

@@ -5,7 +5,7 @@
 <!-- Safari対策: user-scalable=no + font-size>=16pxで入力時の自動拡大を防止 -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Spending-Log</title>
-<meta name="app-version" content="0.10.1">
+<meta name="app-version" content="0.11.0">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icons/favicon-32.png" sizes="32x32">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -83,6 +83,13 @@
 
   .import-msg{font-size:12px; color:var(--c-green); text-align:center; margin-top:10px;}
   .import-msg.error-msg{color:var(--danger);}
+
+  /* カレンダー画面のレシート・光熱費取込ボタン(記録の基本の入口) */
+  .main-import-btn{
+    width:100%; padding:12px; margin-bottom:10px; border:0; border-radius:var(--radius);
+    background:var(--c-orange); color:#fff; font-size:14px; font-weight:600;
+  }
+  .main-import-msg{margin:-4px 0 10px;}
 
   /* タブバー */
   nav.tabbar{
@@ -295,6 +302,9 @@
 
   <!-- タブ1 -->
   <section class="tab-panel active" data-panel="1">
+    <button type="button" class="main-import-btn" id="mainImportBtn">🧾 レシート・光熱費を取り込む</button>
+    <input type="file" id="mainImportFileInput" accept="application/json,.json" multiple style="display:none;">
+    <p class="import-msg main-import-msg" id="mainImportMsg" style="display:none;"></p>
     <div class="cal-header">
       <button id="prevMonth" aria-label="前の月">‹</button>
       <span class="cal-title" id="calTitle"></span>
@@ -466,7 +476,7 @@
 <div class="modal-overlay" id="settingsModal">
   <div class="modal-sheet">
     <div class="modal-head">
-      <span>データ管理(バックアップ/光熱費取込)</span>
+      <span>データ管理(バックアップ/取込)</span>
       <button class="close" id="closeSettings">✕</button>
     </div>
     <p class="crop-hint">記録はこの端末のブラウザ内にのみ保存されています。機種変更やブラウザのキャッシュ削除に備えて、定期的にバックアップをおすすめします。</p>
@@ -476,12 +486,12 @@
     <div class="action-row">
       <button class="btn-record" id="importBtn" style="background:var(--border); color:var(--text);">インポート(バックアップから復元)</button>
     </div>
-    <p class="crop-hint" style="margin-top:16px;">光熱費取込: Googleドライブの「Spending-Log/光熱費」フォルダに毎月保存される光熱費ファイル(spending-log-utilities-*.json)のうち、最新のものを選ぶと、電気代・ガス代・水道代を追加/更新します。手入力の記録は消えません。</p>
+    <p class="crop-hint" style="margin-top:16px;">取込: Googleドライブの「Spending-Log/光熱費」の光熱費ファイル(spending-log-utilities-*.json)や、「Spending-Log/レシート取込」のレシートファイル(spending-log-receipts-*.json)を選ぶと、記録を追加/更新します(複数まとめて選べます)。手入力の記録は消えません。カレンダー画面の「レシート・光熱費を取り込む」と同じ機能です。</p>
     <div class="action-row">
-      <button class="btn-record" id="utilImportBtn" style="background:var(--c-green); color:#fff;">光熱費取込(ファイルを選択)</button>
+      <button class="btn-record" id="utilImportBtn" style="background:var(--c-green); color:#fff;">取込ファイルを選択(光熱費・レシート)</button>
     </div>
     <input type="file" id="importFileInput" accept="application/json,.json" style="display:none;">
-    <input type="file" id="utilImportFileInput" accept="application/json,.json" style="display:none;">
+    <input type="file" id="utilImportFileInput" accept="application/json,.json" multiple style="display:none;">
     <p class="import-msg" id="importMsg" style="display:none;"></p>
   </div>
 </div>
@@ -1184,34 +1194,52 @@ document.getElementById('importFileInput').addEventListener('change', (e) => {
   e.target.value = '';
 });
 
-/* ---------- 光熱費取込(v0.10.0) ----------
-   定期実行(エネモール等から取得)が出力する光熱費ファイルを取り込む。
+/* ---------- 取込ファイルの読み込み(光熱費 v0.10.0 / レシート v0.11.0) ----------
+   PCのClaudeが作成してGoogleドライブに保存した取込ファイルを読み込む。
+   - 光熱費ファイル(type: spending-log-utilities): 大項目は常に「光熱費」
+   - レシートファイル(type: spending-log-receipts): レシート写真をClaudeが読み取ったもの。
+     大項目・小項目はファイルに書かれた推定値を使う
    バックアップ復元と異なり全置き換えはせず、id単位で追加/更新(upsert)する。
-   詳細は spec/utilities-import.md。 */
-const UTIL_FILE_TYPE = 'spending-log-utilities';
-const UTIL_SUBS = CATS['光熱費'].subs;
+   複数ファイルをまとめて選べる。詳細は spec/utilities-import.md・spec/receipt-import.md。 */
+const IMPORT_TYPES = {
+  'spending-log-utilities': { prefix: 'util-', label: '光熱費', fixedCategory: '光熱費' },
+  'spending-log-receipts':  { prefix: 'rcpt-', label: 'レシート', fixedCategory: null },
+};
+const IMPORTED_PREFIXES = Object.values(IMPORT_TYPES).map(t => t.prefix);
+const isImportedRecord = r => IMPORTED_PREFIXES.some(p => String(r.id).startsWith(p));
 
-function validateUtilItem(it){
-  return it && typeof it.id === 'string' && it.id.startsWith('util-')
-    && /^\d{4}-\d{2}-\d{2}$/.test(it.date || '')
-    && UTIL_SUBS.includes(it.subCategory)
-    && Number.isInteger(it.amount) && it.amount > 0;
+// ファイル内の1件を、アプリの記録形式にそろえる(不正なら null)
+function normalizeImportItem(it, typeDef){
+  if(!it || typeof it.id !== 'string' || !it.id.startsWith(typeDef.prefix)) return null;
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(it.date || '')) return null;
+  if(!Number.isInteger(it.amount) || it.amount <= 0) return null;
+  const category = typeDef.fixedCategory || it.category;
+  if(!CATS[category]) return null;
+  const sub = it.subCategory || null;
+  if(sub !== null && !CATS[category].subs.includes(sub)) return null;
+  if(typeDef.fixedCategory && sub === null) return null; // 光熱費は小項目必須
+  return { id: it.id, date: it.date, category, subCategory: sub, amount: it.amount,
+    memo: String(it.memo || '').slice(0, 50), kind: typeDef.label };
 }
 
-function planUtilImport(items){
+function planImport(items){
   const plan = { add:[], update:[], same:[], dupWarn:[] };
   for(const it of items){
-    const memo = String(it.memo || '').slice(0, 50);
     const cur = records.find(r => r.id === it.id);
     if(!cur){
-      plan.add.push({ ...it, memo });
-      // 同じ月・同じ小項目に手入力の光熱費があれば二重計上の恐れとして警告
-      const ym = it.date.slice(0, 7);
-      const dup = records.find(r => !String(r.id).startsWith('util-') && r.category === '光熱費'
-        && r.subCategory === it.subCategory && String(r.date).slice(0, 7) === ym);
-      if(dup) plan.dupWarn.push(`${ym} ${it.subCategory}`);
-    }else if(cur.date !== it.date || cur.amount !== it.amount || (cur.memo || '') !== memo || cur.subCategory !== it.subCategory){
-      plan.update.push({ ...it, memo });
+      plan.add.push(it);
+      // 二重計上の恐れがある手入力の記録を探して警告する
+      const manual = records.filter(r => !isImportedRecord(r));
+      if(it.kind === '光熱費'){
+        const ym = it.date.slice(0, 7);
+        if(manual.some(r => r.category === '光熱費' && r.subCategory === it.subCategory && String(r.date).slice(0, 7) === ym))
+          plan.dupWarn.push(`${ym} ${it.subCategory}`);
+      }else if(manual.some(r => r.date === it.date && r.amount === it.amount)){
+        plan.dupWarn.push(`${it.date} ${fmtYen(it.amount)}${it.memo ? ' ' + it.memo : ''}`);
+      }
+    }else if(cur.date !== it.date || cur.amount !== it.amount || (cur.memo || '') !== it.memo
+      || cur.category !== it.category || (cur.subCategory || null) !== it.subCategory){
+      plan.update.push(it);
     }else{
       plan.same.push(it);
     }
@@ -1219,54 +1247,77 @@ function planUtilImport(items){
   return plan;
 }
 
-function applyUtilImport(plan){
+function applyImport(plan){
   const now = nowIso();
   for(const it of plan.add){
-    records.push({ id: it.id, date: it.date, category: '光熱費', subCategory: it.subCategory,
+    records.push({ id: it.id, date: it.date, category: it.category, subCategory: it.subCategory,
       amount: it.amount, memo: it.memo, createdAt: now, updatedAt: now });
   }
   for(const it of plan.update){
     const rec = records.find(r => r.id === it.id);
-    rec.date = it.date; rec.category = '光熱費'; rec.subCategory = it.subCategory;
+    rec.date = it.date; rec.category = it.category; rec.subCategory = it.subCategory;
     rec.amount = it.amount; rec.memo = it.memo; rec.updatedAt = now;
   }
   saveRecords(records);
 }
 
-function importUtilFile(file){
-  const reader = new FileReader();
-  reader.onload = () => {
+// 選ばれたファイル(複数可)を読み込んで取り込む。結果は showMsg(msg, isError) で表示
+async function importDataFiles(fileList, showMsg){
+  const files = [...fileList];
+  const parsed = [];
+  for(const f of files){
     let data;
-    try{ data = JSON.parse(reader.result); }
-    catch(e){ showImportMsg('ファイルの読み込みに失敗しました。', true); return; }
-    if(!data || data.type !== UTIL_FILE_TYPE || !Array.isArray(data.items)){
-      showImportMsg('光熱費ファイルの形式が正しくありません(バックアップファイルは上の「インポート」から復元してください)。', true);
+    try{ data = JSON.parse(await f.text()); }
+    catch(e){ showMsg(`「${f.name}」を読み込めませんでした。`, true); return; }
+    const typeDef = data && IMPORT_TYPES[data.type];
+    if(!typeDef || !Array.isArray(data.items)){
+      showMsg(`「${f.name}」は取込ファイルではありません(バックアップファイルは⚙の「インポート」から復元してください)。`, true);
       return;
     }
-    const bad = data.items.filter(it => !validateUtilItem(it));
-    if(bad.length){ showImportMsg(`不正なデータが${bad.length}件含まれているため取り込みを中止しました。`, true); return; }
+    const items = data.items.map(it => normalizeImportItem(it, typeDef));
+    const bad = items.filter(it => !it).length;
+    if(bad){ showMsg(`「${f.name}」に不正なデータが${bad}件含まれているため取り込みを中止しました。`, true); return; }
+    parsed.push({ generatedAt: String(data.generatedAt || ''), items });
+  }
+  // 同じidが複数ファイルにある場合は、作成日時が新しいファイルの内容を使う
+  parsed.sort((a, b) => a.generatedAt.localeCompare(b.generatedAt));
+  const byId = new Map();
+  parsed.forEach(p => p.items.forEach(it => byId.set(it.id, it)));
+  const plan = planImport([...byId.values()]);
 
-    const plan = planUtilImport(data.items);
-    if(!plan.add.length && !plan.update.length){
-      showImportMsg(`変更はありません(${plan.same.length}件は取込済み)。`, false);
-      return;
-    }
-    let msg = `光熱費を取り込みます。\n追加: ${plan.add.length}件 / 更新: ${plan.update.length}件 / 変更なし: ${plan.same.length}件`;
-    if(plan.dupWarn.length){
-      msg += `\n\n注意: 次の月には手入力の光熱費があり、二重計上になる可能性があります。\n${[...new Set(plan.dupWarn)].join('\n')}`;
-    }
-    if(!confirm(msg)) return;
-    applyUtilImport(plan);
-    showImportMsg(`取り込みました(追加${plan.add.length}件・更新${plan.update.length}件)。`, false);
-  };
-  reader.onerror = () => showImportMsg('ファイルの読み込みに失敗しました。', true);
-  reader.readAsText(file);
+  if(!plan.add.length && !plan.update.length){
+    showMsg(`変更はありません(${plan.same.length}件は取込済み)。`, false);
+    return;
+  }
+  const kinds = [...new Set([...plan.add, ...plan.update].map(it => it.kind))].join('・');
+  let msg = `${kinds}を取り込みます。\n追加: ${plan.add.length}件 / 更新: ${plan.update.length}件 / 変更なし: ${plan.same.length}件`;
+  const addTotal = plan.add.reduce((s, it) => s + it.amount, 0);
+  if(plan.add.length) msg += `\n(追加分の合計 ${fmtYen(addTotal)})`;
+  if(plan.dupWarn.length){
+    msg += `\n\n注意: 次の内容と同じ手入力の記録があり、二重計上になる可能性があります。\n${[...new Set(plan.dupWarn)].join('\n')}`;
+  }
+  if(!confirm(msg)) return;
+  applyImport(plan);
+  showMsg(`取り込みました(追加${plan.add.length}件・更新${plan.update.length}件)。`, false);
 }
 
+function showMainImportMsg(msg, isError){
+  const el = document.getElementById('mainImportMsg');
+  el.textContent = msg;
+  el.classList.toggle('error-msg', !!isError);
+  el.style.display = 'block';
+}
+
+// ⚙の設定モーダル内のボタン
 document.getElementById('utilImportBtn').addEventListener('click', () => document.getElementById('utilImportFileInput').click());
-document.getElementById('utilImportFileInput').addEventListener('change', (e) => {
-  const file = e.target.files[0];
-  if(file) importUtilFile(file);
+document.getElementById('utilImportFileInput').addEventListener('change', async (e) => {
+  if(e.target.files.length) await importDataFiles(e.target.files, showImportMsg);
+  e.target.value = '';
+});
+// カレンダー画面の取込ボタン(結果はカレンダー画面に表示)
+document.getElementById('mainImportBtn').addEventListener('click', () => document.getElementById('mainImportFileInput').click());
+document.getElementById('mainImportFileInput').addEventListener('change', async (e) => {
+  if(e.target.files.length) await importDataFiles(e.target.files, showMainImportMsg);
   e.target.value = '';
 });
 
