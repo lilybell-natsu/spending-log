@@ -5,7 +5,7 @@
 <!-- Safari対策: user-scalable=no + font-size>=16pxで入力時の自動拡大を防止 -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Spending-Log</title>
-<meta name="app-version" content="0.11.1">
+<meta name="app-version" content="0.12.0">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icons/favicon-32.png" sizes="32x32">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -90,6 +90,33 @@
     background:var(--c-orange); color:#fff; font-size:14px; font-weight:600;
   }
   .main-import-msg{margin:-4px 0 10px;}
+
+  /* レシート写真の撮影・保存 */
+  .photo-row{display:flex; gap:8px; margin-bottom:8px;}
+  .photo-row button{
+    padding:12px; border:0; border-radius:var(--radius); font-size:14px; font-weight:600;
+    background:var(--c-green); color:#fff; flex:1;
+  }
+  .photo-row button.sub{
+    flex:0 0 auto; background:var(--surface); color:var(--text-sub);
+    border:0.5px solid var(--border-strong); font-size:12px;
+  }
+  .photo-pending-btn{
+    width:100%; padding:10px; margin-bottom:8px; border-radius:var(--radius); font-size:12px;
+    border:0.5px solid var(--danger); background:transparent; color:var(--danger);
+  }
+  .photo-msg{margin:0 0 10px;}
+  .photo-thumbs{display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-bottom:12px;}
+  .photo-thumb{position:relative;}
+  .photo-thumb img{width:100%; height:130px; object-fit:contain; background:var(--bg); border-radius:6px; display:block;}
+  .photo-thumb button{
+    position:absolute; top:4px; right:4px; width:28px; height:28px; border:0; border-radius:50%;
+    background:rgba(0,0,0,0.6); color:#fff; font-size:13px; line-height:1;
+  }
+  .photo-cfg-input{
+    width:100%; border:0.5px solid var(--border-strong); border-radius:var(--radius);
+    padding:10px; margin-bottom:8px; background:transparent; color:var(--text);
+  }
 
   /* タブバー */
   nav.tabbar{
@@ -302,6 +329,14 @@
 
   <!-- タブ1 -->
   <section class="tab-panel active" data-panel="1">
+    <div class="photo-row">
+      <button type="button" id="photoShootBtn">📷 レシートを撮って保存</button>
+      <button type="button" class="sub" id="photoPickBtn">写真から選ぶ</button>
+    </div>
+    <input type="file" accept="image/*" capture="environment" id="photoCameraInput" style="display:none;">
+    <input type="file" accept="image/*" multiple id="photoPickInput" style="display:none;">
+    <button type="button" class="photo-pending-btn" id="photoPendingBtn" style="display:none;"></button>
+    <p class="import-msg photo-msg" id="photoMsg" style="display:none;"></p>
     <button type="button" class="main-import-btn" id="mainImportBtn">🧾 レシート・光熱費を取り込む</button>
     <input type="file" id="mainImportFileInput" accept="application/json,.json" multiple style="display:none;">
     <p class="import-msg main-import-msg" id="mainImportMsg" style="display:none;"></p>
@@ -427,6 +462,26 @@
   </div>
 </div>
 
+<!-- レシート写真の保存モーダル(撮影した写真を確認してドライブに保存する) -->
+<div class="modal-overlay" id="photoModal">
+  <div class="modal-sheet">
+    <div class="modal-head">
+      <span>レシートの写真を保存</span>
+      <button class="close" id="closePhotoModal">✕</button>
+    </div>
+    <p class="crop-hint" id="photoDest"></p>
+    <div class="photo-thumbs" id="photoThumbs"></div>
+    <p class="import-msg photo-msg" id="photoModalNote" style="display:none;"></p>
+    <div class="action-row">
+      <button type="button" class="receipt-btn" id="photoShootMoreBtn">📷 もう1枚撮る</button>
+      <button type="button" class="receipt-btn" id="photoPickMoreBtn">写真から追加</button>
+    </div>
+    <div class="action-row">
+      <button type="button" class="btn-record" id="photoSaveBtn" disabled></button>
+    </div>
+  </div>
+</div>
+
 <!-- 日別・大項目別 レコード一覧モーダル(カレンダーの小計ラベルタップ用) -->
 <div class="modal-overlay" id="dayListModal">
   <div class="modal-sheet">
@@ -489,6 +544,15 @@
     <p class="crop-hint" style="margin-top:16px;">取込: Googleドライブの「Spending-Log/光熱費」の光熱費ファイル(spending-log-utilities-*.json)や、自分の名前のフォルダにある「レシート取込」のレシートファイル(spending-log-receipts-*.json)を選ぶと、記録を追加/更新します(複数まとめて選べます)。手入力の記録は消えません。カレンダー画面の「レシート・光熱費を取り込む」と同じ機能です。</p>
     <div class="action-row">
       <button class="btn-record" id="utilImportBtn" style="background:var(--c-green); color:#fff;">取込ファイルを選択(光熱費・レシート)</button>
+    </div>
+    <p class="crop-hint" style="margin-top:16px;">レシート写真の保存先: <span id="photoCfgState">未設定</span><br>設定コードを貼り付けると、「レシートを撮って保存」の写真が自分のドライブのフォルダに直接入ります。設定コードは合言葉を含むため、他の人に見せないでください。</p>
+    <input type="text" class="photo-cfg-input" id="photoCfgInput" placeholder="設定コードを貼り付け" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+    <div class="action-row">
+      <button class="btn-record enabled" id="photoCfgSaveBtn">接続して保存先を設定</button>
+      <button class="btn-delete" id="photoCfgClearBtn" style="display:none;">解除</button>
+    </div>
+    <div class="action-row" id="photoDiscardRow" style="display:none;">
+      <button class="btn-record" id="photoDiscardBtn" style="background:var(--border); color:var(--danger);">未送信の写真を削除</button>
     </div>
     <input type="file" id="importFileInput" accept="application/json,.json" style="display:none;">
     <input type="file" id="utilImportFileInput" accept="application/json,.json" multiple style="display:none;">
@@ -1323,6 +1387,319 @@ document.getElementById('mainImportFileInput').addEventListener('change', async 
   if(e.target.files.length) await importDataFiles(e.target.files, showMainImportMsg);
   e.target.value = '';
 });
+
+/* ---------- レシート写真の撮影・保存(v0.12.0) ----------
+   撮った写真を、Google Apps Script の受け口(tools/receipt-upload.gs)経由で
+   利用者本人のドライブのフォルダに保存する。詳細は spec/receipt-photo-upload.md。
+   - 写真は先に端末内(IndexedDB)へ置き、送信できたら消す。圏外でも写真を失わない
+   - 保存先が未設定の場合は、端末の共有メニューで保存先を選んでもらう
+   - 設定コードは端末内だけに保存し、バックアップファイルには含めない */
+const PHOTO_CFG_KEY = 'spendingLogReceiptUpload_v1';
+const PHOTO_MAX_EDGE = 3000;   // 長いレシートの文字が潰れない程度に縮小する
+const PHOTO_TIMEOUT_MS = 60000;
+const PHOTO_ERRORS = {
+  auth: '設定コードの合言葉が違います。⚙の「レシート写真の保存先」を確認してください。',
+  network: '通信できませんでした。',
+  reply: '保存先から正しい応答がありません。⚙の「レシート写真の保存先」を確認してください。',
+  server: '保存先のフォルダに保存できませんでした。',
+};
+const photoErrorText = code => PHOTO_ERRORS[code] || `保存できない写真がありました(${code})。`;
+
+function loadPhotoCfg(){
+  try{ return JSON.parse(localStorage.getItem(PHOTO_CFG_KEY)) || null; }catch(e){ return null; }
+}
+// 設定コード「https://script.google.com/macros/s/…/exec#合言葉」を分解する
+function parsePhotoCode(text){
+  const m = String(text).trim().match(/^(https:\/\/script\.google\.com\/macros\/s\/[\w-]+\/exec)#([\w-]{16,})$/);
+  return m ? { url: m[1], key: m[2] } : null;
+}
+
+// 受け口を呼ぶ。失敗時は code('network' など)を持つエラーを投げる
+async function callPhotoApi(cfg, body){
+  const fail = code => Object.assign(new Error(code), { code });
+  const ctl = new AbortController();
+  const timer = setTimeout(() => ctl.abort(), PHOTO_TIMEOUT_MS);
+  let text;
+  try{
+    // text/plain にすると事前確認(プリフライト)なしで送れる(Apps Scriptは事前確認に応答できない)
+    const res = await fetch(cfg.url, { method: 'POST', signal: ctl.signal,
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ ...body, key: cfg.key }) });
+    text = await res.text();
+  }catch(e){ throw fail('network'); }
+  finally{ clearTimeout(timer); }
+  let data;
+  try{ data = JSON.parse(text); }catch(e){ throw fail('reply'); }
+  if(!data || !data.ok) throw fail((data && data.error) || 'reply');
+  return data;
+}
+
+/* 未送信の写真の置き場(IndexedDB。使えない場合はメモリ内) */
+let photoMemQueue = [];
+function photoDb(mode, run){
+  return new Promise((resolve, reject) => {
+    const open = indexedDB.open('spendingLogPhotos', 1);
+    open.onupgradeneeded = () => open.result.createObjectStore('pending', { keyPath: 'name' });
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const tx = db.transaction('pending', mode);
+      const req = run(tx.objectStore('pending'));
+      tx.oncomplete = () => { db.close(); resolve(req.result); };
+      tx.onerror = tx.onabort = () => { db.close(); reject(tx.error); };
+    };
+  });
+}
+async function photoQueueAdd(item){
+  try{ await photoDb('readwrite', s => s.put(item)); }catch(e){ photoMemQueue.push(item); }
+}
+async function photoQueueAll(){
+  let saved = [];
+  try{ saved = await photoDb('readonly', s => s.getAll()); }catch(e){}
+  return [...saved, ...photoMemQueue].sort((a, b) => a.name.localeCompare(b.name));
+}
+async function photoQueueRemove(name){
+  photoMemQueue = photoMemQueue.filter(p => p.name !== name);
+  try{ await photoDb('readwrite', s => s.delete(name)); }catch(e){}
+}
+
+/* 写真の準備: 向きをそろえて縮小し、JPEGにする */
+async function preparePhoto(file){
+  const url = URL.createObjectURL(file);
+  try{
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const scale = Math.min(1, PHOTO_MAX_EDGE / Math.max(img.naturalWidth, img.naturalHeight));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.round(img.naturalWidth * scale);
+    canvas.height = Math.round(img.naturalHeight * scale);
+    const ctx = canvas.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', 0.85));
+    if(!blob) throw new Error('toBlob');
+    const d = new Date();
+    const stamp = `${d.getFullYear()}${pad2(d.getMonth()+1)}${pad2(d.getDate())}-${pad2(d.getHours())}${pad2(d.getMinutes())}${pad2(d.getSeconds())}`;
+    const rand = Math.random().toString(36).slice(2, 8).padEnd(6, '0');
+    return { name: `receipt-${stamp}-${rand}.jpg`, blob, thumb: URL.createObjectURL(blob) };
+  }finally{ URL.revokeObjectURL(url); }
+}
+function blobToBase64(blob){
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result).split(',')[1]);
+    r.onerror = () => reject(r.error);
+    r.readAsDataURL(blob);
+  });
+}
+
+/* 画面 */
+const photoModal = document.getElementById('photoModal');
+let photoDrafts = []; // 撮影済みでまだ保存していない写真
+
+function showPhotoMsg(msg, isError){
+  const el = document.getElementById('photoMsg');
+  el.textContent = msg;
+  el.classList.toggle('error-msg', !!isError);
+  el.style.display = msg ? 'block' : 'none';
+}
+function setPhotoModalNote(msg, isError){
+  const el = document.getElementById('photoModalNote');
+  el.textContent = msg;
+  el.classList.toggle('error-msg', !!isError);
+  el.style.display = msg ? 'block' : 'none';
+}
+function renderPhotoModal(){
+  const cfg = loadPhotoCfg();
+  document.getElementById('photoDest').textContent = cfg
+    ? `保存先: Googleドライブ ${cfg.user} の「${cfg.folder}」`
+    : '保存先が未設定のため、次の画面で「ドライブ」と自分のレシートフォルダを選んで保存します。⚙で設定すると自動で保存されます。';
+  const list = document.getElementById('photoThumbs');
+  list.innerHTML = '';
+  photoDrafts.forEach(p => {
+    const box = document.createElement('div');
+    box.className = 'photo-thumb';
+    const img = document.createElement('img');
+    img.src = p.thumb; img.alt = '撮影したレシート';
+    const del = document.createElement('button');
+    del.type = 'button'; del.textContent = '✕'; del.setAttribute('aria-label', 'この写真を外す');
+    del.addEventListener('click', () => {
+      URL.revokeObjectURL(p.thumb);
+      photoDrafts = photoDrafts.filter(x => x !== p);
+      renderPhotoModal();
+    });
+    box.append(img, del);
+    list.appendChild(box);
+  });
+  const btn = document.getElementById('photoSaveBtn');
+  btn.disabled = !photoDrafts.length;
+  btn.classList.toggle('enabled', !!photoDrafts.length);
+  btn.textContent = !photoDrafts.length ? '写真がありません' : cfg ? `${photoDrafts.length}枚を保存` : `${photoDrafts.length}枚の保存先を選ぶ`;
+}
+function clearPhotoDrafts(){
+  photoDrafts.forEach(p => URL.revokeObjectURL(p.thumb));
+  photoDrafts = [];
+}
+async function addPhotoFiles(files){
+  if(!files.length) return;
+  showPhotoMsg('', false);
+  renderPhotoModal();
+  setPhotoModalNote('写真を準備しています…', false);
+  photoModal.classList.add('open');
+  let bad = 0;
+  for(const f of files){
+    try{ photoDrafts.push(await preparePhoto(f)); }catch(e){ bad++; }
+  }
+  setPhotoModalNote(bad ? `読み込めない写真が${bad}枚ありました。撮り直してください。` : '', true);
+  renderPhotoModal();
+}
+
+async function updatePhotoPending(){
+  const n = (await photoQueueAll()).length;
+  const btn = document.getElementById('photoPendingBtn');
+  btn.textContent = `未送信の写真が${n}枚あります(タップで送信)`;
+  btn.style.display = n ? 'block' : 'none';
+  document.getElementById('photoDiscardRow').style.display = n ? 'flex' : 'none';
+  return n;
+}
+
+let photoSending = null; // 送信中のPromise(同時に2回送らないため)
+function sendPendingPhotos(){
+  if(!photoSending) photoSending = runPhotoSend().finally(() => { photoSending = null; });
+  return photoSending;
+}
+async function runPhotoSend(){
+  const tried = new Set();
+  let done = 0, error = '';
+  while(true){
+    const cfg = loadPhotoCfg();
+    const rest = (await photoQueueAll()).filter(p => !tried.has(p.name));
+    if(!rest.length) break;
+    if(!cfg){ error = '保存先が未設定です。⚙の「レシート写真の保存先」で設定してください。'; break; }
+    const p = rest[0];
+    tried.add(p.name);
+    showPhotoMsg(`写真を保存しています…(残り${rest.length}枚)`, false);
+    try{
+      await callPhotoApi(cfg, { action: 'upload', name: p.name, data: p.data });
+      await photoQueueRemove(p.name);
+      done++;
+    }catch(e){
+      error = photoErrorText(e.code);
+      if(['network', 'auth', 'reply'].includes(e.code)) break; // 残りも同じ結果になるため中断
+    }
+  }
+  const left = await updatePhotoPending();
+  if(error) showPhotoMsg(`${done ? done + '枚保存しました。' : ''}${error}${left ? `未送信の${left}枚はこの端末に残してあります。` : ''}`, true);
+  else if(done) showPhotoMsg(`レシートの写真を${done}枚、ドライブに保存しました。`, false);
+}
+
+async function savePhotoDrafts(){
+  if(!photoDrafts.length) return;
+  if(!loadPhotoCfg()){
+    // 未設定: 端末の共有メニューに渡す(タップ直後に呼ぶ必要があるため、準備は済ませてある)
+    const files = photoDrafts.map(p => new File([p.blob], p.name, { type: 'image/jpeg' }));
+    if(!navigator.canShare || !navigator.canShare({ files })){
+      setPhotoModalNote('この端末では保存先を選べません。⚙の「レシート写真の保存先」を設定してください。', true);
+      return;
+    }
+    try{ await navigator.share({ files }); }
+    catch(e){
+      if(e.name !== 'AbortError') setPhotoModalNote('保存先を開けませんでした。', true);
+      return;
+    }
+    clearPhotoDrafts();
+    photoModal.classList.remove('open');
+    showPhotoMsg('写真を渡しました。ドライブに保存されたか確認してください。', false);
+    return;
+  }
+  const btn = document.getElementById('photoSaveBtn');
+  btn.disabled = true;
+  try{
+    for(const p of [...photoDrafts]){
+      await photoQueueAdd({ name: p.name, data: await blobToBase64(p.blob) });
+      URL.revokeObjectURL(p.thumb);
+      photoDrafts = photoDrafts.filter(x => x !== p);
+    }
+  }catch(e){
+    renderPhotoModal();
+    setPhotoModalNote('写真を保存できませんでした。もう一度お試しください。', true);
+    return;
+  }
+  photoModal.classList.remove('open');
+  await updatePhotoPending();
+  if(photoSending) await photoSending; // 前の送信が終わりかけでも、今回の分を必ず送る
+  await sendPendingPhotos();
+}
+
+function closePhotoModal(){
+  if(photoDrafts.length && !confirm('まだ保存していない写真があります。破棄しますか?')) return;
+  clearPhotoDrafts();
+  photoModal.classList.remove('open');
+}
+
+['photoShootBtn', 'photoShootMoreBtn'].forEach(id =>
+  document.getElementById(id).addEventListener('click', () => document.getElementById('photoCameraInput').click()));
+['photoPickBtn', 'photoPickMoreBtn'].forEach(id =>
+  document.getElementById(id).addEventListener('click', () => document.getElementById('photoPickInput').click()));
+['photoCameraInput', 'photoPickInput'].forEach(id =>
+  document.getElementById(id).addEventListener('change', (e) => {
+    const files = [...e.target.files];
+    e.target.value = '';
+    addPhotoFiles(files);
+  }));
+document.getElementById('photoSaveBtn').addEventListener('click', savePhotoDrafts);
+document.getElementById('closePhotoModal').addEventListener('click', closePhotoModal);
+document.getElementById('photoPendingBtn').addEventListener('click', sendPendingPhotos);
+
+/* 保存先の設定(⚙) */
+function renderPhotoCfg(){
+  const cfg = loadPhotoCfg();
+  document.getElementById('photoCfgState').textContent = cfg
+    ? `設定済み: ${cfg.user} の「${cfg.folder}」に保存します` : '未設定';
+  document.getElementById('photoCfgClearBtn').style.display = cfg ? 'block' : 'none';
+}
+document.getElementById('photoCfgSaveBtn').addEventListener('click', async () => {
+  const input = document.getElementById('photoCfgInput');
+  const cfg = parsePhotoCode(input.value);
+  if(!cfg){ showImportMsg('設定コードの形式が正しくありません。「https://script.google.com/」から最後までをそのまま貼り付けてください。', true); return; }
+  showImportMsg('保存先に接続しています…', false);
+  try{
+    const r = await callPhotoApi(cfg, { action: 'ping' });
+    localStorage.setItem(PHOTO_CFG_KEY, JSON.stringify({ ...cfg, user: String(r.user), folder: String(r.folder) }));
+  }catch(e){
+    showImportMsg(e.code === 'auth' ? '合言葉が違います。設定コードを確認してください。'
+      : e.code ? photoErrorText(e.code) : '設定を保存できませんでした。', true);
+    return;
+  }
+  input.value = '';
+  renderPhotoCfg();
+  showImportMsg('接続できました。保存先を設定しました。', false);
+  sendPendingPhotos();
+});
+document.getElementById('photoCfgClearBtn').addEventListener('click', () => {
+  if(!confirm('レシート写真の保存先の設定を解除しますか?(ドライブの写真は消えません)')) return;
+  localStorage.removeItem(PHOTO_CFG_KEY);
+  renderPhotoCfg();
+  showImportMsg('保存先の設定を解除しました。', false);
+});
+document.getElementById('photoDiscardBtn').addEventListener('click', async () => {
+  const items = await photoQueueAll();
+  if(!items.length || !confirm(`未送信の写真${items.length}枚を、この端末から削除します。元に戻せません。よろしいですか?`)) return;
+  for(const p of items) await photoQueueRemove(p.name);
+  await updatePhotoPending();
+  showPhotoMsg('', false);
+  showImportMsg('未送信の写真を削除しました。', false);
+});
+document.getElementById('settingsBtn').addEventListener('click', renderPhotoCfg);
+
+// 前回送れなかった写真を、アプリを開いたとき・通信が戻ったときに送る
+async function resumePhotoSend(){
+  if(await updatePhotoPending() && loadPhotoCfg() && navigator.onLine) sendPendingPhotos();
+}
+window.addEventListener('online', resumePhotoSend);
+resumePhotoSend();
 
 /* ---------- 日別・大項目別 レコード一覧モーダル ---------- */
 const dayListModal = document.getElementById('dayListModal');
