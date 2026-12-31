@@ -5,7 +5,7 @@
 <!-- Safari対策: user-scalable=no + font-size>=16pxで入力時の自動拡大を防止 -->
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
 <title>Spending-Log</title>
-<meta name="app-version" content="0.12.0">
+<meta name="app-version" content="0.13.0">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icons/favicon-32.png" sizes="32x32">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -89,7 +89,7 @@
     width:100%; padding:12px; margin-bottom:10px; border:0; border-radius:var(--radius);
     background:var(--c-orange); color:#fff; font-size:14px; font-weight:600;
   }
-  .main-import-msg{margin:-4px 0 10px;}
+  .main-import-msg{margin:-4px 0 10px; white-space:pre-line; line-height:1.5;}
 
   /* レシート写真の撮影・保存 */
   .photo-row{display:flex; gap:8px; margin-bottom:8px;}
@@ -545,7 +545,7 @@
     <div class="action-row">
       <button class="btn-record" id="utilImportBtn" style="background:var(--c-green); color:#fff;">取込ファイルを選択(光熱費・レシート)</button>
     </div>
-    <p class="crop-hint" style="margin-top:16px;">レシート写真の保存先: <span id="photoCfgState">未設定</span><br>設定コードを貼り付けると、「レシートを撮って保存」の写真が自分のドライブのフォルダに直接入ります。設定コードは合言葉を含むため、他の人に見せないでください。</p>
+    <p class="crop-hint" style="margin-top:16px;">レシート写真の保存先: <span id="photoCfgState">未設定</span><br>設定コードを貼り付けると、「レシートを撮って保存」の写真が自分のドライブのフォルダに直接入り、読み取りの終わったレシートはアプリを開いたときに自動で記録されます。設定コードは合言葉を含むため、他の人に見せないでください。</p>
     <input type="text" class="photo-cfg-input" id="photoCfgInput" placeholder="設定コードを貼り付け" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
     <div class="action-row">
       <button class="btn-record enabled" id="photoCfgSaveBtn">接続して保存先を設定</button>
@@ -1325,22 +1325,25 @@ function applyImport(plan){
   saveRecords(records);
 }
 
-// 選ばれたファイル(複数可)を読み込んで取り込む。結果は showMsg(msg, isError) で表示
-async function importDataFiles(fileList, showMsg){
+// 選ばれたファイル(複数可)を読み込んで取り込む。結果は showMsg(msg, isError) で表示。
+// auto: 自動取込。追加だけなら確認なしで記録し、上書きや二重計上の疑いがあるときだけ確認する
+// 戻り値: 取り込んだ内容(plan)。取込済みで変更なし・キャンセルは空のplan、エラーは null
+async function importDataFiles(fileList, showMsg, auto = false){
+  const none = { add:[], update:[] };
   const files = [...fileList];
   const parsed = [];
   for(const f of files){
     let data;
     try{ data = JSON.parse(await f.text()); }
-    catch(e){ showMsg(`「${f.name}」を読み込めませんでした。`, true); return; }
+    catch(e){ showMsg(`「${f.name}」を読み込めませんでした。`, true); return null; }
     const typeDef = data && IMPORT_TYPES[data.type];
     if(!typeDef || !Array.isArray(data.items)){
       showMsg(`「${f.name}」は取込ファイルではありません(バックアップファイルは⚙の「インポート」から復元してください)。`, true);
-      return;
+      return null;
     }
     const items = data.items.map(it => normalizeImportItem(it, typeDef));
     const bad = items.filter(it => !it).length;
-    if(bad){ showMsg(`「${f.name}」に不正なデータが${bad}件含まれているため取り込みを中止しました。`, true); return; }
+    if(bad){ showMsg(`「${f.name}」に不正なデータが${bad}件含まれているため取り込みを中止しました。`, true); return null; }
     // 誰のレシートか(利用者ごとにファイルを分けているため、確認ダイアログに表示する)
     const user = typeof data.user === 'string' ? data.user.trim().slice(0, 20) : '';
     if(user) items.forEach(it => { it.kind = `${it.kind}(${user})`; });
@@ -1353,8 +1356,9 @@ async function importDataFiles(fileList, showMsg){
   const plan = planImport([...byId.values()]);
 
   if(!plan.add.length && !plan.update.length){
+    markFilesImported(files.map(f => f.name));
     showMsg(`変更はありません(${plan.same.length}件は取込済み)。`, false);
-    return;
+    return none;
   }
   const kinds = [...new Set([...plan.add, ...plan.update].map(it => it.kind))].join('・');
   let msg = `${kinds}を取り込みます。\n追加: ${plan.add.length}件 / 更新: ${plan.update.length}件 / 変更なし: ${plan.same.length}件`;
@@ -1363,9 +1367,23 @@ async function importDataFiles(fileList, showMsg){
   if(plan.dupWarn.length){
     msg += `\n\n注意: 次の内容と同じ手入力の記録があり、二重計上になる可能性があります。\n${[...new Set(plan.dupWarn)].join('\n')}`;
   }
-  if(!confirm(msg)) return;
+  const needConfirm = !auto || plan.update.length || plan.dupWarn.length;
+  if(needConfirm && !confirm(msg)) return none;
   applyImport(plan);
+  markFilesImported(files.map(f => f.name));
   showMsg(`取り込みました(追加${plan.add.length}件・更新${plan.update.length}件)。`, false);
+  return plan;
+}
+
+/* 取り込んだファイル名の控え。自動取込が同じファイルを二度読み、取込後に
+   編集・削除した記録を元に戻してしまうのを防ぐ(手動で選んだファイルも控える) */
+const IMPORTED_FILES_KEY = 'spendingLogImportedFiles_v1';
+function loadImportedFiles(){
+  try{ const a = JSON.parse(localStorage.getItem(IMPORTED_FILES_KEY)); return Array.isArray(a) ? a : []; }catch(e){ return []; }
+}
+function markFilesImported(names){
+  const receipts = names.filter(n => /^spending-log-receipts-.+\.json$/.test(n));
+  if(receipts.length) localStorage.setItem(IMPORTED_FILES_KEY, JSON.stringify([...new Set([...loadImportedFiles(), ...receipts])]));
 }
 
 function showMainImportMsg(msg, isError){
@@ -1656,8 +1674,9 @@ document.getElementById('photoPendingBtn').addEventListener('click', sendPending
 /* 保存先の設定(⚙) */
 function renderPhotoCfg(){
   const cfg = loadPhotoCfg();
+  const autoText = !cfg || cfg.autoImport === undefined ? '' : cfg.autoImport ? '(自動取込: 有効)' : '(自動取込: 受け口の更新が必要)';
   document.getElementById('photoCfgState').textContent = cfg
-    ? `設定済み: ${cfg.user} の「${cfg.folder}」に保存します` : '未設定';
+    ? `設定済み: ${cfg.user} の「${cfg.folder}」に保存します${autoText}` : '未設定';
   document.getElementById('photoCfgClearBtn').style.display = cfg ? 'block' : 'none';
 }
 document.getElementById('photoCfgSaveBtn').addEventListener('click', async () => {
@@ -1677,6 +1696,7 @@ document.getElementById('photoCfgSaveBtn').addEventListener('click', async () =>
   renderPhotoCfg();
   showImportMsg('接続できました。保存先を設定しました。', false);
   sendPendingPhotos();
+  autoImportReceipts(true).then(renderPhotoCfg);
 });
 document.getElementById('photoCfgClearBtn').addEventListener('click', () => {
   if(!confirm('レシート写真の保存先の設定を解除しますか?(ドライブの写真は消えません)')) return;
@@ -1700,6 +1720,53 @@ async function resumePhotoSend(){
 }
 window.addEventListener('online', resumePhotoSend);
 resumePhotoSend();
+
+/* ---------- 読み取り済みレシートの自動取込(v0.13.0) ----------
+   アプリを開いたとき・画面に戻ったときに、本人の「レシート取込」フォルダの
+   まだ取り込んでいないファイルを受け口から受け取り、記録する。 */
+const AUTO_IMPORT_INTERVAL_MS = 10 * 60 * 1000;
+let autoImportAt = 0, autoImportBusy = false;
+async function autoImportReceipts(force = false){
+  const cfg = loadPhotoCfg();
+  if(!cfg || autoImportBusy || !navigator.onLine) return;
+  if(!force && Date.now() - autoImportAt < AUTO_IMPORT_INTERVAL_MS) return;
+  autoImportBusy = true;
+  autoImportAt = Date.now();
+  try{
+    let r;
+    try{ r = await callPhotoApi(cfg, { action: 'receipts', done: loadImportedFiles() }); }
+    catch(e){
+      // 通信の失敗などは次に開いたときにやり直すため、表示しない
+      if(e.code === 'bad_request') savePhotoCfgAuto(cfg, false); // 受け口が旧版
+      return;
+    }
+    savePhotoCfgAuto(cfg, !!r.autoImport);
+    const added = [];
+    let updated = 0, error = '';
+    for(const f of (Array.isArray(r.files) ? r.files : [])){
+      const plan = await importDataFiles([new File([f.text], f.name)], (m, isErr) => { if(isErr) error = m; }, true);
+      if(!plan) continue;
+      markFilesImported([f.name]); // 確認でキャンセルした場合も、毎回聞かないよう控える
+      added.push(...plan.add);
+      updated += plan.update.length;
+    }
+    if(added.length || updated){
+      const lines = added.slice(0, 5).map(it => `${Number(it.date.slice(5, 7))}/${Number(it.date.slice(8))} ${it.memo || it.category} ${fmtYen(it.amount)}`);
+      if(added.length > 5) lines.push(`ほか${added.length - 5}件`);
+      showMainImportMsg(`レシートを自動で取り込みました(追加${added.length}件${updated ? `・更新${updated}件` : ''})。\n${lines.join('\n')}`.trim(), false);
+    }else if(error){
+      showMainImportMsg(error, true);
+    }
+  }finally{ autoImportBusy = false; }
+}
+function savePhotoCfgAuto(cfg, on){
+  const cur = loadPhotoCfg();
+  if(cur && cur.key === cfg.key && cur.autoImport !== on) localStorage.setItem(PHOTO_CFG_KEY, JSON.stringify({ ...cur, autoImport: on }));
+}
+document.addEventListener('visibilitychange', () => {
+  if(document.visibilityState === 'visible' && !anyModalOpen()) autoImportReceipts();
+});
+autoImportReceipts();
 
 /* ---------- 日別・大項目別 レコード一覧モーダル ---------- */
 const dayListModal = document.getElementById('dayListModal');

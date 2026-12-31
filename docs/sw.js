@@ -1,6 +1,6 @@
 /* Spending-Log service worker
    ファイル更新のたびに CACHE_NAME のバージョンを上げること */
-const CACHE_NAME = 'spending-log-cache-v7';
+const CACHE_NAME = 'spending-log-cache-v8';
 const ASSETS = [
   './',
   './index.html',
